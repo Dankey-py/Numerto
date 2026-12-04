@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest';
+import { bestGuess } from './bots';
+import { candidates, getSpace, hits, isSecretValid, possibleDigits } from './codes';
+import { hexForStreak, Match } from './match';
+import { normalizeRules, secretCount, turnSeconds } from './rules';
+import type { BotLevel, SeatSpec } from './types';
+
+function rng(seed: number) {
+  let a = seed;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const human = (name: string): SeatSpec => ({ name, kind: 'human', owner: 'local' });
+const bot = (b: BotLevel): SeatSpec => ({ name: b, kind: 'bot', bot: b, owner: 'local' });
+
+/** A 2-player match where p0 moves first (seeded), both codes set. */
+function duel(rules = {}, a = [4, 0, 2, 4], b = [1, 2, 3, 4]) {
+  const m = new Match(rules, [human('A'), human('B')], { auto: false, rng: () => 0 });
+  m.setSecret('p0', a);
+  m.setSecret('p1', b);
+  return m;
+}
+
+describe('feedback', () => {
+  it('counts only digits in the exact place (examples from the brief)', () => {
+    expect(hits([4, 4, 4, 4], [4, 0, 2, 4])).toBe(2);
+    expect(hits([0, 4, 4, 2], [4, 0, 2, 4])).toBe(0);
+    expect(hits([4, 0, 2, 4], [4, 0, 2, 4])).toBe(4);
+  });
+});
+
+describe('rules and code space', () => {
+  it('clamps and repairs bad rules', () => {
+    const r = normalizeRules({ length: 9, minDigit: 5, maxDigit: 2, hearts: 0, repeats: false });
+    expect(r.length).toBe(5);
+    expect(r.maxDigit).toBeGreaterThan(r.minDigit);
+    expect(r.hearts).toBe(1);
+    // 2 digits cannot fill 5 slots without repeats
+    expect(r.repeats).toBe(true);
+  });
+
+  it('sizes the space for custom digit ranges', () => {
+    expect(secretCount(normalizeRules({ minDigit: 1, maxDigit: 6 }))).toBe(1296);
+    expect(getSpace(normalizeRules({ repeats: false })).secrets.length).toBe(5040);
+    expect(isSecretValid(normalizeRules({ repeats: false }), [1, 1, 2, 3])).toBe(false);
+    expect(isSecretValid(normalizeRules({ minDigit: 1, maxDigit: 6 }), [0, 1, 2, 3])).toBe(false);
+  });
+
+  it('filters candidates and the digit tracker', () => {
+    const r = normalizeRules({});
+    const s = getSpace(r);
+    const secret = [4, 0, 2, 4];
+    const clues = [[1, 1, 1, 1], [4, 4, 4, 4], [0, 4, 4, 2], [4, 0, 9, 9]].map((code) => ({ code, hits: hits(code, secret) }));
+    const C = candidates(s, clues);
+    expect([...C].map((n) => s.code(n).join(''))).toContain('4024');
+    for (const n of C) for (const c of clues) expect(hits(s.code(n), c.code)).toBe(c.hits);
+    const grid = possibleDigits(s, C);
+    expect(grid[0][1]).toBe(false); // 1111 scored 0, so no 1 anywhere
+    expect(grid[0][4]).toBe(true);
+  });
+
+  it('shortens the clock as hearts are lost when bleed is on', () => {
+    const r = normalizeRules({ thinkTime: 10, blood: true, bleed: true });
+    expect(turnSeconds(r, 0)).toBe(10);
+    expect(turnSeconds(r, 1)).toBe(8);
+    expect(turnSeconds(r, 2)).toBe(6.5);
+    expect(turnSeconds(normalizeRules({ thinkTime: 5, blood: true }), 9)).toBe(3);
+  });
+});
+
+describe('match flow', () => {
+  it('cracking the only rival wins a 1v1', () => {
+    const m = duel();
+    expect(m.state.phase).toBe('play');
+    expect(m.state.current).toBe('p0');
+    expect(m.guess('p1', 'p0', [4, 0, 2, 4])).toBe('Not your turn');
+    expect(m.guess('p0', 'p1', [1, 2, 3, 4])).toBeNull();
+    expect(m.state.phase).toBe('over');
+    expect(m.state.winner).toBe('p0');
+    expect(m.state.players[1].out).toBe('cracked');
+  });
+
+  it('blood mode: duds in a row cost a heart, and no hearts means out', () => {
+    const m = duel({ blood: true, hearts: 1, dryLimit: 2 }, [4, 0, 2, 4], [1, 1, 1, 1]);
+    m.guess('p0', 'p1', [9, 9, 9, 9]); // dud 1
+    m.guess('p1', 'p0', [1, 2, 3, 5]); // B scores 0 too
+    expect(m.state.players[0].dry).toBe(1);
+    m.guess('p0', 'p1', [8, 8, 8, 8]); // dud 2: heart lost, bled out
+    expect(m.state.players[0].out).toBe('bled');
+    expect(m.state.phase).toBe('over');
+    expect(m.state.winner).toBe('p1');
+  });
+
+  it('a timeout costs a heart in blood mode and shortens the next clock', () => {
+    const m = new Match({ blood: true, hearts: 3, thinkTime: 10 }, [human('A'), human('B')], { auto: false, rng: () => 0, now: () => 0 });
+    m.setSecret('p0', [1, 2, 3, 4]);
+    m.setSecret('p1', [5, 6, 7, 8]);
+    expect(m.state.turnMs).toBe(10000);
+    m.timeout('p0');
+    expect(m.state.players[0].hearts).toBe(2);
+    m.guess('p1', 'p0', [0, 0, 0, 0]);
+    expect(m.state.current).toBe('p0');
+    expect(m.state.turnMs).toBe(8000);
+  });
+
+  it('holds the clock for pass and play until release', () => {
+    const m = new Match({ thinkTime: 20 }, [human('A'), human('B')], { auto: false, rng: () => 0, now: () => 1000, hold: () => true });
+    m.setSecret('p0', [1, 2, 3, 4]);
+    m.setSecret('p1', [5, 6, 7, 8]);
+    expect(m.state.waiting).toBe(true);
+    expect(m.state.deadline).toBeNull();
+    m.release('p0');
+    expect(m.state.deadline).toBe(21000);
+  });
+
+  it('streak hexes: smoke hides the next result and freezes the streak', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 9, 11].map(hexForStreak)).toEqual([null, null, 'smoke', 'blind', 'jam', null, 'smoke', 'blind', 'jam']);
+    const m = duel({}, [5, 5, 5, 5], [1, 2, 3, 4]);
+    const a = m.state.players[0];
+    const hitOnce = [1, 0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      m.guess('p0', 'p1', hitOnce);
+      if (i < 2) m.guess('p1', 'p0', [0, 0, 0, 0]);
+    }
+    expect(a.streak).toBe(3);
+    expect(m.state.players[1].smoke).toBe(1);
+    expect(m.state.events.some((e) => e.type === 'hex' && e.hex === 'smoke')).toBe(true);
+    // B's next guess is smoked: hidden from B, visible to A (the defender)
+    m.guess('p1', 'p0', [5, 0, 0, 0]);
+    const last = m.state.log.at(-1)!;
+    expect(last.smoked).toBe(true);
+    expect(m.view('p1').log.at(-1)!.hits).toBeNull();
+    expect(m.view('p1').log.at(-1)!.hidden).toBe('smoke');
+    expect(m.view('p0').log.at(-1)!.hits).toBe(1);
+    expect(m.state.players[1].streak).toBe(0); // frozen, not raised
+  });
+
+  it('blindfold hides one of the victim’s clues; jam skips their turn', () => {
+    const m = duel({}, [5, 5, 5, 5], [1, 2, 3, 4]);
+    m.guess('p0', 'p1', [1, 0, 0, 0]);
+    m.guess('p1', 'p0', [5, 0, 0, 0]);
+    m.guess('p0', 'p1', [1, 0, 0, 0]);
+    m.guess('p1', 'p0', [5, 0, 0, 0]);
+    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 3: smoke on B
+    m.guess('p1', 'p0', [0, 0, 0, 0]); // smoked
+    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 4: blindfold on B
+    const blinded = m.state.log.filter((g) => g.blind.includes('p1'));
+    expect(blinded.length).toBe(1);
+    expect(m.view('p1').log.find((g) => g.n === blinded[0].n)!.hidden).toBe('blind');
+    m.guess('p1', 'p0', [0, 0, 0, 0]);
+    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 5: jam on B
+    expect(m.state.events.some((e) => e.type === 'skip' && e.who === 'p1')).toBe(true);
+    expect(m.state.current).toBe('p0');
+  });
+
+  it('private clues are hidden from third players, open clues are not', () => {
+    for (const openClues of [false, true]) {
+      const m = new Match({ openClues }, [human('A'), human('B'), human('C')], { auto: false, rng: () => 0 });
+      m.setSecret('p0', [1, 1, 1, 1]);
+      m.setSecret('p1', [2, 2, 2, 2]);
+      m.setSecret('p2', [3, 3, 3, 3]);
+      m.guess('p0', 'p1', [2, 0, 0, 0]);
+      const third = m.view('p2').log[0];
+      expect(third.hits).toBe(openClues ? 1 : null);
+      expect(m.view('p1').log[0].hits).toBe(1);
+      expect(m.view('p2').players[1].secret).toBeNull();
+    }
+  });
+
+  it('three-way: last vault standing wins, places are assigned', () => {
+    const m = new Match({}, [bot('mega'), bot('pro'), bot('noob')], { auto: false, rng: rng(7) });
+    m.begin();
+    let guard = 0;
+    while (m.state.phase === 'play' && guard++ < 500) m.botTurn(m.state.current!);
+    expect(m.state.phase).toBe('over');
+    expect(m.state.players.map((p) => p.place).sort()).toEqual([1, 2, 3]);
+  });
+});
+
+describe('bots', () => {
+  function solve(level: BotLevel, games: number, seed: number, rules = {}) {
+    const r = rng(seed);
+    const turns: number[] = [];
+    for (let g = 0; g < games; g++) {
+      // A silent human target that never guesses back: the bot attacks every turn.
+      const m = new Match(rules, [bot(level), human('wall')], { auto: false, rng: r });
+      m.setSecret('p1', getSpace(m.state.rules).code(Math.floor(r() * getSpace(m.state.rules).secrets.length)));
+      let guard = 0;
+      while (m.state.phase === 'play' && guard++ < 400) {
+        if (m.state.current === 'p0') m.botTurn('p0');
+        else m.timeout('p1');
+      }
+      turns.push(m.state.players[0].guesses);
+    }
+    return turns.reduce((a, b) => a + b, 0) / games;
+  }
+
+  it('Mega Pro averages close to perfect play (~10 picks)', () => {
+    const avg = solve('mega', 40, 11);
+    expect(avg).toBeLessThan(11.5);
+  });
+
+  it('Pro and Noob are progressively weaker, Random still finishes', () => {
+    const pro = solve('pro', 60, 12);
+    const noob = solve('noob', 60, 13);
+    const rand = solve('random', 15, 14);
+    expect(pro).toBeLessThan(12.5);
+    expect(noob).toBeGreaterThan(pro);
+    expect(noob).toBeLessThan(22);
+    expect(rand).toBeGreaterThan(noob);
+  });
+
+  it('works on small custom ranges and without repeats', () => {
+    expect(solve('mega', 20, 15, { minDigit: 1, maxDigit: 6 })).toBeLessThan(8);
+    expect(solve('pro', 20, 16, { repeats: false, length: 5 })).toBeLessThan(16);
+  });
+
+  it('bestGuess returns a candidate when two remain', () => {
+    const s = getSpace(normalizeRules({}));
+    const C = Int32Array.from([s.index([1, 2, 3, 4]), s.index([1, 2, 3, 5])]);
+    expect([...C]).toContain(bestGuess(s, C));
+  });
+});
