@@ -2,7 +2,7 @@
 
 A code-breaking duel for 2 to 4 players, in Swiss poster style.
 
-**Play:** https://dankey-py.github.io/Numerto/
+**Play:** https://numerto.org
 
 Every player hides a secret code. On your turn you guess a rival's code and learn one number: how many digits are right **and** in the right place. Nothing else.
 
