@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { bestGuess } from './bots';
+import { describe, expect, it, vi } from 'vitest';
+import { bestGuess, planThink, UNTIMED_CAP } from './bots';
 import { candidates, getSpace, hits, isSecretValid, possibleDigits } from './codes';
 import { hexForStreak, Match } from './match';
 import { normalizeRules, secretCount, turnSeconds } from './rules';
@@ -259,5 +259,94 @@ describe('bots', () => {
     const s = getSpace(normalizeRules({}));
     const C = Int32Array.from([s.index([1, 2, 3, 4]), s.index([1, 2, 3, 5])]);
     expect([...C]).toContain(bestGuess(s, C));
+  });
+});
+
+describe('bot thinking time', () => {
+  const levels: BotLevel[] = ['random', 'noob', 'pro', 'mega'];
+  const sample = (level: BotLevel, turnMs: number, n = 4000, seed = 7) => {
+    const r = rng(seed);
+    return Array.from({ length: n }, (_, i) => planThink(level, { turnMs, guesses: i % 8 }, r));
+  };
+  const rate = (plans: { miss: boolean }[]) => plans.filter((p) => p.miss).length / plans.length;
+
+  it('untimed: nobody misses and no think drags past the cap', () => {
+    for (const l of levels) {
+      const plans = sample(l, 0);
+      expect(rate(plans)).toBe(0);
+      expect(Math.max(...plans.map((p) => p.delay))).toBeLessThanOrEqual(UNTIMED_CAP);
+      expect(Math.min(...plans.map((p) => p.delay))).toBeGreaterThanOrEqual(450);
+    }
+  });
+
+  it('a 30 s clock is plenty for everyone', () => {
+    for (const l of levels) expect(rate(sample(l, 30000))).toBe(0);
+  });
+
+  it('on a 5 s clock Noob and Random sometimes run out of time; Pro and Mega always beat the buzzer', () => {
+    const noob = rate(sample('noob', 5000));
+    const random = rate(sample('random', 5000));
+    expect(noob).toBeGreaterThan(0.03);
+    expect(noob).toBeLessThan(0.25);
+    expect(random).toBeGreaterThan(0.05);
+    expect(random).toBeLessThan(0.35);
+    for (const l of ['pro', 'mega'] as const) {
+      const plans = sample(l, 5000);
+      expect(rate(plans)).toBe(0);
+      expect(Math.max(...plans.map((p) => p.delay))).toBeLessThanOrEqual(4400);
+    }
+    // A short clock hurts more than a medium one.
+    expect(rate(sample('noob', 10000))).toBeLessThan(noob);
+  });
+
+  it('each level has its own pace: Mega is steady, Random is erratic', () => {
+    const spread = (l: BotLevel) => {
+      const logs = sample(l, 0).map((p) => Math.log(p.delay));
+      const mean = logs.reduce((a, b) => a + b, 0) / logs.length;
+      return Math.sqrt(logs.reduce((a, b) => a + (b - mean) ** 2, 0) / logs.length);
+    };
+    expect(spread('mega')).toBeLessThan(spread('pro'));
+    expect(spread('pro')).toBeLessThan(spread('random'));
+    const median = (l: BotLevel) => sample(l, 0).map((p) => p.delay).sort((a, b) => a - b)[2000];
+    expect(median('mega')).toBeLessThan(median('noob'));
+  });
+});
+
+describe('bots on the clock', () => {
+  const table = (plan: { delay: number; miss: boolean; rushed: boolean }) => {
+    const m = new Match({ thinkTime: 5 }, [human('A'), bot('noob')], { rng: () => 0, botThink: () => plan });
+    m.setSecret('p0', [9, 8, 7, 6]);
+    m.state.players[1].secret = [1, 2, 3, 4];
+    return m;
+  };
+
+  it('a bot that loses track of time is timed out by the clock and the turn moves on', () => {
+    vi.useFakeTimers();
+    try {
+      const m = table({ delay: 7000, miss: true, rushed: false });
+      m.guess('p0', 'p1', [5, 5, 5, 5]);
+      expect(m.state.current).toBe('p1');
+      vi.advanceTimersByTime(5000);
+      expect(m.state.events.some((e) => e.type === 'timeout' && e.who === 'p1')).toBe(true);
+      expect(m.state.current).toBe('p0');
+      expect(m.state.log.filter((g) => g.by === 'p1').length).toBe(0);
+      m.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a rushed bot still gets its guess in before the buzzer', () => {
+    vi.useFakeTimers();
+    try {
+      const m = table({ delay: 3000, miss: false, rushed: true });
+      m.guess('p0', 'p1', [5, 5, 5, 5]);
+      vi.advanceTimersByTime(3000);
+      expect(m.state.log.filter((g) => g.by === 'p1').length).toBe(1);
+      expect(m.state.events.some((e) => e.type === 'timeout')).toBe(false);
+      m.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

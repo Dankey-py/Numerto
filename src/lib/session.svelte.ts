@@ -248,20 +248,13 @@ class GameSession {
     this.hotseat = hot;
     this.revealed = null;
     const m = new Match(L.rules, specs, {
-      hold: (p) => hot && p.owner === 'local',
-      botDelay: (p) => this.botDelay(p)
+      hold: (p) => hot && p.owner === 'local'
     });
     this.match = m;
     this.unsub = m.subscribe(() => this.refresh());
     L.started = true;
     this.broadcastLobby();
     m.begin();
-  }
-
-  private botDelay(_p: PlayerState) {
-    const s = this.match?.state;
-    const watching = s?.players.some((q) => q.kind === 'human' && q.alive && !q.autopilot);
-    return watching ? 1100 + Math.random() * 1300 : 500;
   }
 
   private refresh() {

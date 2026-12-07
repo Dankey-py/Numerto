@@ -1,5 +1,5 @@
 // The authoritative match. Runs on the host device only; everyone else receives filtered views.
-import { decideBotMove } from './bots';
+import { decideBotMove, planThink, type ThinkPlan } from './bots';
 import { hits, isGuessValid, isSecretValid, randomSecret, type Code } from './codes';
 import { normalizeRules, turnSeconds, type Rules } from './rules';
 import type { EventBody, GuessRec, Hex, MatchEvent, MatchState, OutReason, PlayerState, PlayerView, SeatSpec } from './types';
@@ -12,8 +12,8 @@ export interface MatchOptions {
   auto?: boolean;
   /** Return true to hold the clock at the start of this player's turn until release() (pass and play). */
   hold?: (p: PlayerState) => boolean;
-  /** How long a bot "thinks", in ms. */
-  botDelay?: (p: PlayerState) => number;
+  /** Override how a bot spends its turn (tests). By default each level thinks at its own human pace. */
+  botThink?: (p: PlayerState, s: MatchState) => ThinkPlan;
 }
 
 /** Skill balls a player can hold at once. */
@@ -39,7 +39,9 @@ export class Match {
   private now: () => number;
   private auto: boolean;
   private holdFn: (p: PlayerState) => boolean;
-  private botDelay: (p: PlayerState) => number;
+  private botThink: (p: PlayerState, s: MatchState) => ThinkPlan;
+  /** The bot on turn saw the clock and is hurrying its guess. */
+  private rushed = false;
   private dead = false;
 
   constructor(rules: Partial<Rules>, seats: SeatSpec[], opts: MatchOptions = {}) {
@@ -47,7 +49,7 @@ export class Match {
     this.now = opts.now ?? Date.now;
     this.auto = opts.auto ?? true;
     this.holdFn = opts.hold ?? (() => false);
-    this.botDelay = opts.botDelay ?? (() => 900 + this.rng() * 1100);
+    this.botThink = opts.botThink ?? ((p, s) => this.defaultThink(p, s));
     const r = normalizeRules(rules);
     if (seats.length < 2 || seats.length > 4) throw new Error('A match needs 2 to 4 seats');
     this.state = {
@@ -201,17 +203,28 @@ export class Match {
       this.clockTimer = setTimeout(() => this.timeout(who), Math.max(0, s.deadline - this.now()));
     }
     if (this.isBotDriven(p)) {
-      let delay = this.botDelay(p);
-      if (s.turnMs) delay = Math.min(delay, Math.max(250, s.turnMs - 600));
-      this.botTimer = setTimeout(() => this.botTurn(p.id), delay);
+      // A bot that misses is scheduled past the buzzer: the clock times it out first.
+      const plan = this.botThink(p, s);
+      this.rushed = plan.rushed;
+      this.botTimer = setTimeout(() => this.botTurn(p.id), plan.delay);
     }
+  }
+
+  private defaultThink(p: PlayerState, s: MatchState): ThinkPlan {
+    // An all-bot table plays fast; nobody is watching.
+    const watched = s.players.some((q) => q.kind === 'human' && q.alive && !q.autopilot);
+    if (!watched) return { delay: 500, miss: false, rushed: false };
+    // A person's seat on autopilot plays like Pro and always beats the clock.
+    const level = p.kind === 'bot' ? (p.bot ?? 'pro') : 'pro';
+    return planThink(level, { turnMs: s.turnMs, guesses: p.guesses }, this.rng);
   }
 
   /** Let a bot (or an autopiloted seat) take its turn now. */
   botTurn(pid: string) {
     const s = this.state;
     if (s.phase !== 'play' || s.current !== pid) return;
-    const mv = decideBotMove(s, pid, this.rng);
+    const mv = decideBotMove(s, pid, this.rng, this.rushed);
+    this.rushed = false;
     // Bots throw a skill as soon as they may, at the vault they are about to guess.
     const p = this.player(pid)!;
     if (p.skills.length && s.round >= p.skillReady) this.useSkill(pid, 0, mv.target);
