@@ -1,5 +1,6 @@
 <script lang="ts">
   import Halftone from './Halftone.svelte';
+  import { HEX_KANJI } from './kanji';
 
   let { onback, onplay }: { onback: () => void; onplay: () => void } = $props();
 
@@ -10,6 +11,11 @@
     { g: [4, 0, 9, 9], note: 'Two in place. You never learn which two.' }
   ];
   const hits = (g: number[]) => g.filter((d, i) => d === secret[i]).length;
+  const hexes = [
+    { at: '×3', name: 'Smoke', k: HEX_KANJI.smoke, what: 'Their next result is hidden from them.' },
+    { at: '×4', name: 'Blindfold', k: HEX_KANJI.blind, what: 'One of their clues goes dark.' },
+    { at: '×5', name: 'Jam', k: HEX_KANJI.jam, what: 'They skip a turn. Then one more hex every second pick.' }
+  ];
 </script>
 
 <main class="how">
@@ -60,11 +66,18 @@
     <div>
       <h2 class="headline">Streaks throw hexes</h2>
       <p>A streak is guesses in a row with at least one digit in place. Your target pays for it:</p>
-      <ul class="hex">
-        <li><b>×3 Smoke.</b> Their next result is hidden from them.</li>
-        <li><b>×4 Blindfold.</b> One of their clues goes dark.</li>
-        <li><b>×5 Jam.</b> They skip a turn. Then one more hex every second pick.</li>
+      <ul class="hexes">
+        {#each hexes as h (h.name)}
+          <li>
+            <span class="kj" lang="ja" style:--n={[...h.k.glyph].length}>{h.k.glyph}</span>
+            <span class="hx">
+              <span><b>{h.at} {h.name}.</b> {h.what}</span>
+              <span class="rd"><span lang="ja">{h.k.kana}</span> · {h.k.romaji} · “{h.k.meaning}”</span>
+            </span>
+          </li>
+        {/each}
       </ul>
+      <p class="note">Each hex flashes its Japanese word when it lands, so you learn three words a match.</p>
     </div>
   </section>
 
@@ -120,7 +133,13 @@
   .n { font-weight: 900; font-size: clamp(40px, 4.4vw, 64px); letter-spacing: -0.05em; line-height: 1; }
   .n.zero { color: var(--red-ink); }
   .note { font-size: 15px; line-height: 1.35; opacity: 0.85; max-width: 44ch; }
-  .hex, .keys { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; font-size: clamp(16px, 1.45vw, 20px); }
+  .keys { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; font-size: clamp(16px, 1.45vw, 20px); }
+  .hexes { margin-top: 16px; border-top: 1px solid var(--blue-line); font-size: clamp(16px, 1.45vw, 20px); }
+  .hexes li { display: grid; grid-template-columns: clamp(96px, 11vw, 150px) minmax(0, 1fr); align-items: center; gap: 18px; padding: 12px 0; border-bottom: 1px solid var(--blue-line); }
+  .hexes .kj { font-weight: 800; font-size: calc(clamp(56px, 6.4vw, 92px) / max(1, var(--n) * 0.62)); line-height: 1; white-space: nowrap; }
+  .hx { display: flex; flex-direction: column; gap: 4px; line-height: 1.35; }
+  .rd { font-size: 0.8em; font-weight: 650; letter-spacing: 0.03em; opacity: 0.75; }
+  .note { margin-top: 12px; font-size: 15px; opacity: 0.8; }
   .blood .headline { color: var(--red-ink); }
   kbd { display: inline-block; min-width: 2em; text-align: center; padding: 3px 7px; margin-right: 4px; border: var(--rule) solid var(--blue); border-radius: 8px; font-family: inherit; font-weight: 700; font-size: 0.85em; }
   .end { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 30px 0 60px; border-top: var(--rule) solid var(--blue); flex-wrap: wrap; }

@@ -6,6 +6,11 @@
   import { BOT_INFO, type PlayerView, type ViewGuess, type ViewPlayer } from '../engine/types';
   import { figureFor } from '../halftone';
   import Halftone from './Halftone.svelte';
+  import { HEX_KANJI } from './kanji';
+  const hint = (h: keyof typeof HEX_KANJI) => {
+    const k = HEX_KANJI[h];
+    return `${k.glyph} (${k.kana}, ${k.romaji}): ${k.meaning}`;
+  };
 
   let {
     p,
@@ -75,8 +80,8 @@
           {/if}
         {/if}
         {#if p.streak > 0}<span class="chip streak" title="Guesses in a row with a digit in place">×{p.streak}</span>{/if}
-        {#if p.smoke}<span class="chip fx">Smoke</span>{/if}
-        {#if p.jam}<span class="chip fx">Jammed</span>{/if}
+        {#if p.smoke}<span class="chip fx" title={hint('smoke')}><span class="kj" lang="ja">{HEX_KANJI.smoke.glyph}</span> Smoke</span>{/if}
+        {#if p.jam}<span class="chip fx" title={hint('jam')}><span class="kj" lang="ja">{HEX_KANJI.jam.glyph}</span> Jammed</span>{/if}
       </div>
     </div>
     {#if isTarget}<span class="pill tgt">Target</span>{/if}
@@ -113,7 +118,9 @@
             <b>{g.hits}</b>
           </span>
         {:else if g.hidden}
-          <span class="res hidden"><span class="label">{g.hidden === 'smoke' ? 'Smoke' : 'Blind'}</span><b>?</b></span>
+          <span class="res hidden" title={hint(g.hidden)}
+            ><span class="kj" lang="ja">{HEX_KANJI[g.hidden].glyph}</span><span class="label">{g.hidden === 'smoke' ? 'Smoke' : 'Blind'}</span><b>?</b></span
+          >
         {:else}
           <span class="res hidden"><span class="label">Private</span></span>
         {/if}
@@ -207,6 +214,8 @@
   .bars i { width: 5px; height: 16px; border-radius: 2px; background: var(--blue-line); }
   .bars i.on { background: var(--blue); }
   .res.hidden .label { font-size: 10px; opacity: 0.7; }
+  .res.hidden .kj { font-weight: 800; font-size: 13px; }
+  .chip .kj { font-weight: 800; letter-spacing: 0; text-transform: none; }
   .empty { padding: 18px 14px; opacity: 0.5; font-size: 11px; }
 
   .out .head, .out .code, .out .log, .out .left { opacity: 0.45; filter: grayscale(0.4); }

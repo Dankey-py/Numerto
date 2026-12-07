@@ -10,6 +10,7 @@
   import { session } from '../session.svelte';
   import CodeInput from './CodeInput.svelte';
   import Curtain from './Curtain.svelte';
+  import { HEX_KANJI } from './kanji';
   import Result from './Result.svelte';
   import Seg from './Seg.svelte';
   import Slam from './Slam.svelte';
@@ -203,8 +204,9 @@
       case 'hex': {
         const h = HEX[e.hex];
         const small = e.target === meId ? h.you : e.by === meId ? `Streak ×${e.streak}. ${h.them(nameOf(e.target))}` : `${nameOf(e.by)} hexed ${nameOf(e.target)}. ${h.them(nameOf(e.target))}`;
-        slam({ big: h.big, small, tone: e.target === meId ? 'ink' : 'blue', ms: 1700 });
-        log(`${h.big.replace('.', '')}: ${nameOf(e.by)} → ${nameOf(e.target)}`, 'blue');
+        const k = HEX_KANJI[e.hex];
+        slam({ big: h.big, small, tone: e.target === meId ? 'ink' : 'blue', ms: 2300, kanji: k });
+        log(`${k.glyph} ${h.big.replace('.', '')}: ${nameOf(e.by)} → ${nameOf(e.target)}`, 'blue');
         sfx.hex();
         break;
       }

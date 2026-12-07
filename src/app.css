@@ -11,6 +11,8 @@
   --red: #e0402a;
   --red-ink: #b42a17;
   --font: 'Inter Tight Variable', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  /* Japanese: the system's heavy gothic (Hiragino on Apple, Yu Gothic on Windows, Noto on Android). */
+  --font-jp: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Yu Gothic', YuGothic, Meiryo, 'Noto Sans CJK JP', 'Noto Sans JP', sans-serif;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -20,6 +22,7 @@
 }
 
 * { box-sizing: border-box; }
+:lang(ja) { font-family: var(--font-jp); font-feature-settings: normal; letter-spacing: 0; }
 html, body { margin: 0; background: var(--paper); color: var(--blue); }
 body {
   font-family: var(--font);
