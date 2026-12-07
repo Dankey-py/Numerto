@@ -64,11 +64,15 @@ There are presets: Classic, Dice (1–6), Blitz (10 s, 3 hearts) and Blood bath 
 
 ## Online play
 
-Online rooms are peer-to-peer over WebRTC through [PeerJS](https://peerjs.com/) and its free public broker. No game server is involved.
+No game server is involved. Players reach each other in one of two ways, picked automatically:
+
+1. **Direct:** a peer-to-peer WebRTC link through [PeerJS](https://peerjs.com/) and its free public broker, using public STUN servers (Cloudflare, Twilio, Google, Xiaomi) so the two networks can find each other.
+2. **Relay:** if no direct link opens within 4 seconds (strict routers, mobile data, blocked STUN), the guest switches to a relay through public [Nostr](https://nostr.com/) relays (`nos.lol`, `relay.primal.net`, `nostr.mom`, `relay.damus.io`). Both sides only make outgoing secure WebSocket connections, so this works through any router. Messages are encrypted with AES-GCM under a key stretched from the room code, so the relays only see noise. They are sent as ephemeral events, which relays forward but don't store.
 
 - The host's browser runs the match and sends each player only what they are allowed to see. A guest's code goes to the host's browser, so play with people you trust.
 - If a guest drops, a bot plays their seat until they reconnect from the same tab.
-- To test online play in two tabs of one browser without the network, add `?net=bc` to the URL.
+- URL switches for testing: `?net=direct` (WebRTC only), `?net=relay` (relay only), `?net=bc` (two tabs of one browser, no network).
+- `RELAY_LIVE=1 npx vitest run src/lib/net/relay.live.test.ts` checks each public relay end to end.
 
 ## Development
 
@@ -86,7 +90,7 @@ Built with Svelte 5, TypeScript and Vite. Every push to `main` deploys to GitHub
 
 ```
 src/lib/engine/   rules, code space, match state machine, bots (no UI)
-src/lib/net/      PeerJS and BroadcastChannel transports
+src/lib/net/      transports: PeerJS (direct), Nostr relay (fallback), BroadcastChannel (tests)
 src/lib/ui/       screens and components
 src/lib/session.svelte.ts   ties the match to the screens and the network
 tools/sim/        simulations used to tune the bots

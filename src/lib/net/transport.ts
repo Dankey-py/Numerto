@@ -1,5 +1,8 @@
-// Room transport. Online play uses WebRTC through PeerJS (works on static hosting like GitHub Pages).
-// Add ?net=bc to the URL to use a same-browser BroadcastChannel instead (two tabs, no network), handy for testing.
+// Room transport. Online play tries a direct WebRTC link through PeerJS first, and falls back to an
+// encrypted relay over public Nostr relays (relay.ts) when the two networks can't connect directly.
+// Both work on static hosting like GitHub Pages.
+// URL switches for testing: ?net=bc (two tabs of one browser, no network), ?net=direct (WebRTC only),
+// ?net=relay (relay only).
 
 export interface Conn {
   id: string;
@@ -15,15 +18,30 @@ export interface HostLink {
   close(): void;
 }
 
-export type NetKind = 'peer' | 'bc';
+export type NetKind = 'auto' | 'direct' | 'relay' | 'bc';
 
 export function netKind(): NetKind {
   try {
-    return new URLSearchParams(location.search).get('net') === 'bc' ? 'bc' : 'peer';
+    const v = new URLSearchParams(location.search).get('net');
+    return v === 'bc' || v === 'direct' || v === 'relay' ? v : 'auto';
   } catch {
-    return 'peer';
+    return 'auto';
   }
 }
+
+// STUN lets each browser learn its public address so two networks can meet directly. PeerJS's
+// default list is Google's server only, which some networks block, and its TURN relays are gone.
+const ICE: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.miwifi.com:3478' }
+  ]
+};
+
+// How long a guest waits for a direct link before also trying the relay.
+const DIRECT_HEAD_START = 4000;
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const PREFIX = 'numerto-v1-';
@@ -49,11 +67,113 @@ export function cleanRoomCode(s: string): string {
 }
 
 export function hostRoom(kind: NetKind = netKind()): Promise<HostLink> {
-  return kind === 'bc' ? Promise.resolve(bcHost()) : peerHost();
+  if (kind === 'bc') return Promise.resolve(bcHost());
+  if (kind === 'direct') return peerHost();
+  return hybridHost(kind === 'relay');
 }
 
 export function joinRoom(code: string, kind: NetKind = netKind()): Promise<Conn> {
-  return kind === 'bc' ? bcJoin(code) : peerJoin(code);
+  if (kind === 'bc') return bcJoin(code);
+  if (kind === 'direct') return peerJoin(code);
+  if (kind === 'relay') return import('./relay').then((m) => m.relayJoin(code));
+  return hybridJoin(code);
+}
+
+// ---------------- direct + relay ----------------
+
+// The host listens on both paths under one room code. PeerJS claims the code first (it rejects
+// duplicates); if its server can't be reached, the room runs on the relay alone.
+async function hybridHost(relayOnly: boolean): Promise<HostLink> {
+  let direct: HostLink | null = null;
+  let directErr: unknown = null;
+  if (!relayOnly) {
+    try {
+      direct = await peerHost();
+    } catch (e) {
+      directErr = e;
+    }
+  }
+  const code = direct?.code ?? newRoomCode();
+  let relay: HostLink | null = null;
+  try {
+    const { relayHost } = await import('./relay');
+    relay = await relayHost(code);
+  } catch (e) {
+    if (!direct) {
+      throw directErr instanceof Error ? directErr : e instanceof Error ? e : new Error('Could not open a room.');
+    }
+  }
+  const handlers: ((c: Conn) => void)[] = [];
+  const emit = (c: Conn) => handlers.forEach((h) => h(c));
+  direct?.onConn(emit);
+  relay?.onConn(emit);
+  return {
+    code,
+    onConn: (fn) => handlers.push(fn),
+    close: () => {
+      direct?.close();
+      relay?.close();
+    }
+  };
+}
+
+// The guest tries the direct link first and, if it hasn't opened after a head start (or fails
+// sooner), races the relay against it. The first path to open wins; the other is cancelled.
+function hybridJoin(code: string): Promise<Conn> {
+  return new Promise((resolve, reject) => {
+    const directAbort = new AbortController();
+    const relayAbort = new AbortController();
+    let settled = false;
+    let relayStarted = false;
+    let directErr: Error | null = null;
+    let relayErr: Error | null = null;
+    let pending = 1;
+
+    const win = (c: Conn, other: AbortController) => {
+      if (settled) {
+        c.close();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      other.abort();
+      resolve(c);
+    };
+    const lose = () => {
+      if (settled || --pending > 0) return;
+      if (!relayStarted) return startRelay();
+      settled = true;
+      // A relay that was reachable but heard no host is the most telling answer.
+      reject(relayErr ?? directErr ?? new Error('Connection failed'));
+    };
+    const startRelay = () => {
+      if (relayStarted || settled) return;
+      relayStarted = true;
+      pending++;
+      import('./relay')
+        .then((m) => m.relayJoin(code, relayAbort.signal))
+        .then(
+          (c) => win(c, directAbort),
+          (e) => {
+            relayErr = e instanceof Error ? e : new Error(String(e));
+            lose();
+          }
+        );
+    };
+    const timer = setTimeout(startRelay, DIRECT_HEAD_START);
+
+    peerJoin(code, directAbort.signal).then(
+      (c) => win(c, relayAbort),
+      (e) => {
+        directErr = e instanceof Error ? e : new Error(String(e));
+        if (!relayStarted) {
+          clearTimeout(timer);
+          pending--;
+          startRelay();
+        } else lose();
+      }
+    );
+  });
 }
 
 // ---------------- PeerJS ----------------
@@ -118,7 +238,7 @@ async function peerHost(): Promise<HostLink> {
   const { Peer } = await import('peerjs');
   for (let attempt = 0; attempt < 4; attempt++) {
     const code = newRoomCode();
-    const peer = new Peer(PREFIX + code, { debug: 0 });
+    const peer = new Peer(PREFIX + code, { debug: 0, config: ICE });
     try {
       await withTimeout(
         new Promise<void>((res, rej) => {
@@ -153,27 +273,39 @@ async function peerHost(): Promise<HostLink> {
   throw new Error('Could not create a room. Try again.');
 }
 
-async function peerJoin(code: string): Promise<Conn> {
+async function peerJoin(code: string, signal?: AbortSignal): Promise<Conn> {
   const { Peer } = await import('peerjs');
-  const peer = new Peer({ debug: 0 });
+  if (signal?.aborted) throw new Error('Cancelled');
+  const peer = new Peer({ debug: 0, config: ICE });
+  // Cancelling (the relay won the race) tears the attempt down and rejects whatever step is waiting.
+  const cancelled = new Promise<never>((_, rej) =>
+    signal?.addEventListener('abort', () => rej(new Error('Cancelled')), { once: true })
+  );
+  cancelled.catch(() => {});
   try {
-    await withTimeout(
-      new Promise<void>((res, rej) => {
-        peer.on('open', () => res());
-        peer.on('error', (e: any) => rej(friendly(e)));
-      }),
-      12000,
-      'Could not reach the matchmaking server. Check your connection and try again.'
-    );
+    await Promise.race([
+      withTimeout(
+        new Promise<void>((res, rej) => {
+          peer.on('open', () => res());
+          peer.on('error', (e: any) => rej(friendly(e)));
+        }),
+        12000,
+        'Could not reach the matchmaking server. Check your connection and try again.'
+      ),
+      cancelled
+    ]);
     const dc = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
-    await withTimeout(
-      new Promise<void>((res, rej) => {
-        dc.on('open', () => res());
-        peer.on('error', (e: any) => rej(friendly(e)));
-      }),
-      15000,
-      'The room did not answer. Check the code, or ask the host to keep the page open.'
-    );
+    await Promise.race([
+      withTimeout(
+        new Promise<void>((res, rej) => {
+          dc.on('open', () => res());
+          peer.on('error', (e: any) => rej(friendly(e)));
+        }),
+        15000,
+        'The room did not answer. Check the code, or ask the host to keep the page open.'
+      ),
+      cancelled
+    ]);
     return wrapDC(dc, () => peer.destroy());
   } catch (e) {
     peer.destroy();
