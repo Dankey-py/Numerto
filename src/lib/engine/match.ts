@@ -16,7 +16,12 @@ export interface MatchOptions {
   botDelay?: (p: PlayerState) => number;
 }
 
-/** Streak ladder: 3 smoke, 4 blindfold, 5 jam, then one more hex every second pick. */
+/** Skill balls a player can hold at once. */
+export const SKILL_MAX = 3;
+/** Rounds to wait after throwing a skill before the next one. */
+export const SKILL_COOLDOWN = 2;
+
+/** Streak ladder of skills earned: 3 smoke, 4 blindfold, 5 jam, then one more every second pick. */
 export function hexForStreak(streak: number): Hex | null {
   if (streak === 3) return 'smoke';
   if (streak === 4) return 'blind';
@@ -67,6 +72,8 @@ export class Match {
         place: null,
         smoke: 0,
         jam: 0,
+        skills: [],
+        skillReady: 0,
         guesses: 0,
         autopilot: false
       })),
@@ -205,7 +212,32 @@ export class Match {
     const s = this.state;
     if (s.phase !== 'play' || s.current !== pid) return;
     const mv = decideBotMove(s, pid, this.rng);
+    // Bots throw a skill as soon as they may, at the vault they are about to guess.
+    const p = this.player(pid)!;
+    if (p.skills.length && s.round >= p.skillReady) this.useSkill(pid, 0, mv.target);
     this.guess(pid, mv.target, mv.code);
+  }
+
+  /** Throw the skill in `slot` at a rival. Only on your own turn; the turn goes on. */
+  useSkill(pid: string, slot: number, targetId: string): string | null {
+    const s = this.state;
+    if (s.phase !== 'play') return 'The match is not running';
+    if (s.current !== pid) return 'Throw skills on your turn';
+    if (s.waiting) return 'Reveal your screen first';
+    const p = this.player(pid)!;
+    const hex = p.skills[slot];
+    if (!hex) return 'No skill in that slot';
+    if (s.round < p.skillReady) {
+      const n = p.skillReady - s.round;
+      return `Skills recharge: ready in ${n} round${n === 1 ? '' : 's'}`;
+    }
+    const t = this.player(targetId);
+    if (!t || !t.alive || t.id === pid) return 'Throw it at a rival';
+    p.skills.splice(slot, 1);
+    p.skillReady = s.round + SKILL_COOLDOWN;
+    this.applyHex(hex, p, t);
+    this.emit();
+    return null;
   }
 
   guess(pid: string, targetId: string, code: Code): string | null {
@@ -258,8 +290,11 @@ export class Match {
 
     if (scored && s.rules.hexes && p.alive) {
       const hex = hexForStreak(p.streak);
-      const victim = t.alive ? t : this.player(ringTarget(s.players, p.id) ?? '');
-      if (hex && victim && victim.alive && victim.id !== p.id) this.applyHex(hex, p, victim);
+      if (hex) {
+        const kept = p.skills.length < SKILL_MAX;
+        if (kept) p.skills.push(hex);
+        this.push({ type: 'skill', who: p.id, hex, streak: p.streak, kept });
+      }
     }
 
     if (!this.checkOver()) this.advance(p);
@@ -278,7 +313,7 @@ export class Match {
     }
     if (kind === 'smoke') victim.smoke++;
     if (kind === 'jam') victim.jam++;
-    this.push({ type: 'hex', hex: kind, by: by.id, target: victim.id, streak: by.streak });
+    this.push({ type: 'hex', hex: kind, by: by.id, target: victim.id });
   }
 
   private loseHeart(p: PlayerState, reason: 'dry' | 'timeout') {
@@ -294,6 +329,7 @@ export class Match {
     p.out = reason;
     p.outBy = by;
     p.smoke = p.jam = 0;
+    p.skills = [];
     p.place = this.state.players.filter((q) => q.alive).length + 1;
     this.push({ type: 'out', who: p.id, reason, by });
   }

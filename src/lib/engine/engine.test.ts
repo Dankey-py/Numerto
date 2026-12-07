@@ -119,44 +119,78 @@ describe('match flow', () => {
     expect(m.state.deadline).toBe(21000);
   });
 
-  it('streak hexes: smoke hides the next result and freezes the streak', () => {
+  it('streaks earn skill balls; a thrown smoke hides the next result and freezes the streak', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 9, 11].map(hexForStreak)).toEqual([null, null, 'smoke', 'blind', 'jam', null, 'smoke', 'blind', 'jam']);
     const m = duel({}, [5, 5, 5, 5], [1, 2, 3, 4]);
-    const a = m.state.players[0];
-    const hitOnce = [1, 0, 0, 0];
+    const [a, b] = m.state.players;
     for (let i = 0; i < 3; i++) {
-      m.guess('p0', 'p1', hitOnce);
-      if (i < 2) m.guess('p1', 'p0', [0, 0, 0, 0]);
+      m.guess('p0', 'p1', [1, 0, 0, 0]);
+      m.guess('p1', 'p0', [0, 0, 0, 0]);
     }
     expect(a.streak).toBe(3);
-    expect(m.state.players[1].smoke).toBe(1);
-    expect(m.state.events.some((e) => e.type === 'hex' && e.hex === 'smoke')).toBe(true);
-    // B's next guess is smoked: hidden from B, visible to A (the defender)
-    m.guess('p1', 'p0', [5, 0, 0, 0]);
+    expect(a.skills).toEqual(['smoke']);
+    expect(b.smoke).toBe(0); // earned, not thrown yet
+    expect(m.state.events.some((e) => e.type === 'skill' && e.who === 'p0' && e.hex === 'smoke' && e.kept)).toBe(true);
+
+    expect(m.useSkill('p1', 0, 'p0')).toBe('Throw skills on your turn');
+    expect(m.useSkill('p0', 0, 'p0')).toBe('Throw it at a rival');
+    expect(m.useSkill('p0', 0, 'p1')).toBeNull();
+    expect(a.skills).toEqual([]);
+    expect(b.smoke).toBe(1);
+    expect(m.state.current).toBe('p0'); // throwing does not end the turn
+    expect(m.state.events.some((e) => e.type === 'hex' && e.hex === 'smoke' && e.by === 'p0' && e.target === 'p1')).toBe(true);
+
+    m.guess('p0', 'p1', [1, 0, 0, 0]);
+    m.guess('p1', 'p0', [5, 0, 0, 0]); // smoked: hidden from B, visible to A (the defender)
     const last = m.state.log.at(-1)!;
     expect(last.smoked).toBe(true);
     expect(m.view('p1').log.at(-1)!.hits).toBeNull();
     expect(m.view('p1').log.at(-1)!.hidden).toBe('smoke');
     expect(m.view('p0').log.at(-1)!.hits).toBe(1);
-    expect(m.state.players[1].streak).toBe(0); // frozen, not raised
+    expect(b.streak).toBe(0); // frozen, not raised
   });
 
-  it('blindfold hides one of the victim’s clues; jam skips their turn', () => {
+  it('three balls at most, two rounds between throws; blindfold and jam land where aimed', () => {
     const m = duel({}, [5, 5, 5, 5], [1, 2, 3, 4]);
-    m.guess('p0', 'p1', [1, 0, 0, 0]);
-    m.guess('p1', 'p0', [5, 0, 0, 0]);
-    m.guess('p0', 'p1', [1, 0, 0, 0]);
-    m.guess('p1', 'p0', [5, 0, 0, 0]);
-    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 3: smoke on B
-    m.guess('p1', 'p0', [0, 0, 0, 0]); // smoked
-    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 4: blindfold on B
+    const [a, b] = m.state.players;
+    const round = () => {
+      m.guess('p0', 'p1', [1, 0, 0, 0]);
+      m.guess('p1', 'p0', [5, 0, 0, 0]);
+    };
+    for (let i = 0; i < 7; i++) round(); // A reaches streak 7: smoke, blind, jam kept, the 4th is lost
+    expect(a.skills).toEqual(['smoke', 'blind', 'jam']);
+    expect(m.state.events.some((e) => e.type === 'skill' && e.who === 'p0' && e.streak === 7 && !e.kept)).toBe(true);
+    expect(m.state.round).toBe(8);
+
+    expect(m.useSkill('p0', 1, 'p1')).toBeNull(); // blindfold
     const blinded = m.state.log.filter((g) => g.blind.includes('p1'));
     expect(blinded.length).toBe(1);
     expect(m.view('p1').log.find((g) => g.n === blinded[0].n)!.hidden).toBe('blind');
-    m.guess('p1', 'p0', [0, 0, 0, 0]);
-    m.guess('p0', 'p1', [1, 0, 0, 0]); // streak 5: jam on B
+    expect(a.skillReady).toBe(10);
+    expect(m.useSkill('p0', 0, 'p1')).toBe('Skills recharge: ready in 2 rounds');
+
+    round();
+    expect(m.useSkill('p0', 0, 'p1')).toBe('Skills recharge: ready in 1 round');
+    round();
+    expect(a.skills).toEqual(['smoke', 'jam', 'blind']); // streak 9 refilled the free slot
+    expect(m.useSkill('p0', 1, 'p1')).toBeNull(); // jam
+    expect(b.jam).toBe(1);
+    m.guess('p0', 'p1', [1, 0, 0, 0]);
     expect(m.state.events.some((e) => e.type === 'skip' && e.who === 'p1')).toBe(true);
     expect(m.state.current).toBe('p0');
+  });
+
+  it('bots throw their skills at the vault they guess', () => {
+    const m = new Match({}, [human('A'), bot('pro')], { auto: false, rng: () => 0 });
+    m.setSecret('p0', [9, 8, 7, 6]);
+    m.state.players[1].secret = [1, 2, 3, 4];
+    m.state.players[1].skills = ['jam'];
+    m.guess('p0', 'p1', [5, 5, 5, 5]);
+    m.botTurn('p1');
+    expect(m.state.players[1].skills).toEqual([]);
+    expect(m.state.events.some((e) => e.type === 'hex' && e.hex === 'jam' && e.by === 'p1' && e.target === 'p0')).toBe(true);
+    expect(m.state.events.some((e) => e.type === 'skip' && e.who === 'p0')).toBe(true);
+    expect(m.state.current).toBe('p1');
   });
 
   it('private clues are hidden from third players, open clues are not', () => {

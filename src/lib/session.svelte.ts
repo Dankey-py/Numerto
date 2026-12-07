@@ -28,6 +28,7 @@ type GuestMsg =
   | { t: 'hello'; name: string; device: string }
   | { t: 'secret'; code: number[] }
   | { t: 'guess'; target: string; code: number[] }
+  | { t: 'skill'; slot: number; target: string }
   | { t: 'ping' }
   | { t: 'bye' };
 
@@ -342,6 +343,16 @@ class GameSession {
     return this.match.guess(me, target, code);
   }
 
+  throwSkill(slot: number, target: string): string | null {
+    if (this.mode === 'guest') {
+      this.conn?.send({ t: 'skill', slot, target } satisfies GuestMsg);
+      return null;
+    }
+    const me = this.view?.me;
+    if (!this.match || !me) return 'Not your seat';
+    return this.match.useSkill(me, slot, target);
+  }
+
   rematch() {
     if (this.mode === 'guest') return;
     this.start();
@@ -461,6 +472,12 @@ class GameSession {
       case 'guess':
         if (g.seat >= 0 && this.match) {
           const e = this.match.guess(pid, String(m.target), Array.isArray(m.code) ? m.code.map(Number) : []);
+          if (e) g.conn.send({ t: 'error', message: e } satisfies HostMsg);
+        }
+        return;
+      case 'skill':
+        if (g.seat >= 0 && this.match) {
+          const e = this.match.useSkill(pid, Number(m.slot), String(m.target));
           if (e) g.conn.send({ t: 'error', message: e } satisfies HostMsg);
         }
         return;

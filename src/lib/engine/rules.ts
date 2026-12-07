@@ -20,7 +20,7 @@ export interface Rules {
   dryLimit: number;
   /** In blood mode, each lost heart cuts your clock by 20%. */
   bleed: boolean;
-  /** Streaks throw hexes (smoke, blindfold, jam) at your target. */
+  /** Streaks earn skills (smoke, blindfold, jam) that players throw at rivals. */
   hexes: boolean;
   /** Everyone sees every guess and result. Off: you only see your own guesses and guesses at your vault. */
   openClues: boolean;
@@ -121,7 +121,7 @@ export function rulesTags(r: Rules): string[] {
   if (!r.repeats) t.push('No repeats');
   t.push(r.thinkTime ? `${r.thinkTime} s clock` : 'No clock');
   if (r.blood) t.push(`Blood ×${r.hearts}`);
-  if (r.hexes) t.push('Hexes');
+  if (r.hexes) t.push('Skills');
   if (r.openClues) t.push('Open clues');
   return t;
 }

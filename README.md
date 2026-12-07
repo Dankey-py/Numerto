@@ -42,10 +42,11 @@ You can play 1v1, 1v1v1 or 1v1v1v1, and mix people and bots freely. With three o
 - **Repeats:** allowed or not
 - **Think time:** none, 30, 20, 10 or 5 seconds per turn
 - **Blood mode:** everyone gets 1 to 5 hearts. You lose a heart when you miss every digit too many guesses in a row (the host picks 2 to 6) or when your clock runs out. Each lost heart cuts your think time by 20%, down to a 3-second floor. Out of hearts means you bleed out.
-- **Hexes:** streaks of guesses with at least one hit punish your target
-  - ×3 **Smoke:** their next result is hidden from them
-  - ×4 **Blindfold:** one of their clues goes dark
-  - ×5 **Jam:** they skip a turn, then one more hex every second pick
+- **Skills:** streaks of guesses with at least one hit earn skill balls. They drop into your skill column; on your turn, drag one onto any rival to throw it. Hold three at most, and wait two rounds between throws.
+  - ×3 **Smoke** (煙): their next result is hidden from them
+  - ×4 **Blindfold** (目隠し): one of their clues goes dark
+  - ×5 **Jam** (封): they skip a turn
+  - past ×5, every second pick earns another
 - **Clues:** private (only the guesser and the defender see results) or open table
 - **Assist:** a tracker grid that greys out digits the clues have ruled out
 

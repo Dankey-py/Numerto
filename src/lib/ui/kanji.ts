@@ -14,3 +14,5 @@ export const HEX_KANJI: Record<Hex, Kanji> = {
   blind: { glyph: '目隠し', kana: 'めかくし', romaji: 'mekakushi', meaning: 'blindfold' },
   jam: { glyph: '封', kana: 'ふう', romaji: 'fū', meaning: 'seal' }
 };
+
+export const HEX_NAME: Record<Hex, string> = { smoke: 'Smoke', blind: 'Blindfold', jam: 'Jam' };

@@ -39,6 +39,10 @@ export interface PlayerState {
   smoke: number;
   /** Pending jam: you skip your next turn. */
   jam: number;
+  /** Skill balls earned from streaks, waiting to be thrown (at most SKILL_MAX). */
+  skills: Hex[];
+  /** First round in which this player may throw another skill. */
+  skillReady: number;
   guesses: number;
   /** A human seat that is being played by a bot (the person disconnected). */
   autopilot: boolean;
@@ -64,7 +68,8 @@ export type EventBody =
   | { type: 'timeout'; who: string }
   | { type: 'heart'; who: string; hearts: number; reason: 'dry' | 'timeout' }
   | { type: 'out'; who: string; reason: OutReason; by: string | null }
-  | { type: 'hex'; hex: Hex; by: string; target: string; streak: number }
+  | { type: 'skill'; who: string; hex: Hex; streak: number; kept: boolean }
+  | { type: 'hex'; hex: Hex; by: string; target: string }
   | { type: 'skip'; who: string }
   | { type: 'over'; winner: string | null };
 

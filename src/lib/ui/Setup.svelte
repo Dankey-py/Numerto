@@ -253,8 +253,8 @@
       </div>
 
       <div class="row">
-        <div class="k"><span class="label b">Hexes</span><span class="hint">Streak of 3: smoke. 4: blindfold. 5: jam. Hit your target.</span></div>
-        <div class="v"><Seg disabled={ro} label="Hexes" options={onoff} value={R.hexes} onchange={(v) => session.setRules({ hexes: v })} /></div>
+        <div class="k"><span class="label b">Skills</span><span class="hint">Streaks of 3, 4, 5 earn smoke, blindfold, jam. Drag them onto a rival.</span></div>
+        <div class="v"><Seg disabled={ro} label="Skills" options={onoff} value={R.hexes} onchange={(v) => session.setRules({ hexes: v })} /></div>
       </div>
 
       <div class="row">

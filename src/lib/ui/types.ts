@@ -8,3 +8,9 @@ export interface SlamItem {
   ms?: number;
   kanji?: Kanji;
 }
+
+/** A skill ball picked up from the column: dragged, or tapped and waiting for a rival to be tapped. */
+export interface Aim {
+  slot: number;
+  dragging: boolean;
+}

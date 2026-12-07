@@ -4,19 +4,21 @@
   import { fly } from 'svelte/transition';
   import { isMuted, setMuted, sfx } from '../audio';
   import { candidates, getSpace, possibleDigits, randomSecret } from '../engine/codes';
+  import { SKILL_MAX } from '../engine/match';
   import { digitsOf, rulesTags } from '../engine/rules';
   import { BOT_INFO, type ViewEvent } from '../engine/types';
   import { ringTarget } from '../engine/view';
   import { session } from '../session.svelte';
   import CodeInput from './CodeInput.svelte';
   import Curtain from './Curtain.svelte';
-  import { HEX_KANJI } from './kanji';
+  import { HEX_KANJI, HEX_NAME } from './kanji';
   import Result from './Result.svelte';
   import Seg from './Seg.svelte';
+  import SkillRail from './SkillRail.svelte';
   import Slam from './Slam.svelte';
   import Timer from './Timer.svelte';
   import Tracker from './Tracker.svelte';
-  import type { SlamItem } from './types';
+  import type { Aim, SlamItem } from './types';
   import Vault from './Vault.svelte';
 
   let { onexit }: { onexit: () => void } = $props();
@@ -60,6 +62,27 @@
     const i = liveOpps.findIndex((o) => o.id === target);
     chosen = liveOpps[(i + d + liveOpps.length) % liveOpps.length].id;
     sfx.ui();
+  }
+
+  // ---------- skills ----------
+  const skillsOn = $derived(R.hexes && !!me);
+  const readyIn = $derived(me ? Math.max(0, me.skillReady - v.round) : 0);
+  let aiming = $state<Aim | null>(null);
+  let hotCast = $state<string | null>(null);
+  const held = $derived(aiming && me ? (me.skills[aiming.slot] ?? null) : null);
+  const castInfo = $derived(held ? { glyph: HEX_KANJI[held].glyph, name: HEX_NAME[held] } : null);
+  $effect(() => {
+    if (!myTurn || !held || readyIn > 0)
+      untrack(() => {
+        if (aiming) aiming = null;
+        hotCast = null;
+      });
+  });
+  function throwSkill(slot: number, pid: string) {
+    aiming = null;
+    hotCast = null;
+    const err = session.throwSkill(slot, pid);
+    if (err) bump(err);
   }
 
   // ---------- draft ----------
@@ -201,11 +224,20 @@
         } else log(`${nameOf(g.by)} guessed at ${nameOf(g.target)}'s vault${g.hits !== null ? `: ${g.hits} in place` : ''}`);
         break;
       }
+      case 'skill': {
+        const k = HEX_KANJI[e.hex];
+        if (e.who === meId) {
+          log(e.kept ? `×${e.streak}: ${k.glyph} ${HEX_NAME[e.hex]} joins your skills` : `×${e.streak}: ${k.glyph} ${HEX_NAME[e.hex]} lost, your skills are full`, e.kept ? 'blue' : '');
+          if (e.kept) sfx.hit(3);
+        } else if (e.kept) log(`${nameOf(e.who)} earned ${k.glyph} ${HEX_NAME[e.hex]}`);
+        break;
+      }
       case 'hex': {
         const h = HEX[e.hex];
-        const small = e.target === meId ? h.you : e.by === meId ? `Streak ×${e.streak}. ${h.them(nameOf(e.target))}` : `${nameOf(e.by)} hexed ${nameOf(e.target)}. ${h.them(nameOf(e.target))}`;
+        const small = e.target === meId ? (e.by === meId ? h.you : `${nameOf(e.by)} threw it at you. ${h.you}`) : e.by === meId ? h.them(nameOf(e.target)) : `${nameOf(e.by)} threw it at ${nameOf(e.target)}. ${h.them(nameOf(e.target))}`;
         const k = HEX_KANJI[e.hex];
-        slam({ big: h.big, small, tone: e.target === meId ? 'ink' : 'blue', ms: 2300, kanji: k });
+        // Held long enough to read: about 2 s fully on screen.
+        slam({ big: h.big, small, tone: e.target === meId ? 'ink' : 'blue', ms: 3300, kanji: k });
         log(`${k.glyph} ${h.big.replace('.', '')}: ${nameOf(e.by)} → ${nameOf(e.target)}`, 'blue');
         sfx.hex();
         break;
@@ -287,6 +319,11 @@
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (aiming && e.key === 'Escape') {
+      aiming = null;
+      e.preventDefault();
+      return;
+    }
     if (session.curtain) {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -319,7 +356,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="game" class:hurt class:setcode={v.phase === 'setcode'}>
+<div class="game" class:hurt class:setcode={v.phase === 'setcode'} class:has-rail={skillsOn}>
   <header class="hud">
     <button class="logo" onclick={() => (confirmLeave = true)} aria-label="Numerto: leave match">Numerto</button>
     <span class="label b where">{v.phase === 'setcode' ? 'Setting codes' : v.phase === 'over' ? 'Match over' : `Round ${v.round} · Turn ${v.turn}`}</span>
@@ -384,6 +421,19 @@
       {/if}
     </section>
 
+    {#if skillsOn && me}
+      <SkillRail
+        skills={me.alive ? me.skills : []}
+        max={SKILL_MAX}
+        {readyIn}
+        canThrow={myTurn}
+        bind:aiming
+        bind:hot={hotCast}
+        onthrow={throwSkill}
+        onblocked={bump}
+      />
+    {/if}
+
     <section class="board" style:--n={columns.length} aria-label="Vaults">
       {#each columns as p (p.id)}
         <Vault
@@ -395,6 +445,9 @@
           canTarget={!forced && !!me?.alive && p.alive && p.id !== v.me}
           codesLeft={cands ? cands[p.id].length : null}
           onselect={() => (chosen = p.id)}
+          cast={castInfo && p.alive && p.id !== v.me ? castInfo : null}
+          castHot={hotCast === p.id}
+          oncast={() => aiming && throwSkill(aiming.slot, p.id)}
         />
       {/each}
     </section>
@@ -510,6 +563,7 @@
     overflow: hidden;
     transition: box-shadow 0.3s;
   }
+  .game.has-rail { grid-template-columns: auto minmax(0, 1fr) clamp(340px, 29vw, 430px); grid-template-areas: 'hud hud hud' 'rail banner dock' 'rail board dock'; }
   .game.setcode { grid-template-columns: 1fr; grid-template-rows: auto 1fr; grid-template-areas: 'hud' 'sc'; }
   .game.hurt { animation: shake 0.45s var(--ease); box-shadow: inset 0 0 0 10px var(--red); }
 
@@ -575,6 +629,8 @@
 
   @media (max-width: 1080px) {
     .game { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(150px, 1fr) auto; grid-template-areas: 'hud' 'banner' 'board' 'dock'; }
+    .game.has-rail { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'hud hud' 'rail banner' 'rail board' 'dock dock'; }
+    .game.setcode { grid-template-columns: 1fr; grid-template-rows: auto 1fr; grid-template-areas: 'hud' 'sc'; }
     .board { grid-template-columns: repeat(var(--n), minmax(min(80vw, 330px), 1fr)); scroll-snap-type: x mandatory; }
     .dock { border-left: 0; border-top: var(--rule) solid var(--blue); max-height: 54svh; padding-top: 10px; gap: 10px; }
     .reveal { min-height: 0; padding: 6px 14px; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; border-radius: 14px; }

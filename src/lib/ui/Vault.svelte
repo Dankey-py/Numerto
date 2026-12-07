@@ -1,7 +1,7 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { backOut } from 'svelte/easing';
-  import { fly } from 'svelte/transition';
+  import { fade, fly } from 'svelte/transition';
   import { sfx } from '../audio';
   import { BOT_INFO, type PlayerView, type ViewGuess, type ViewPlayer } from '../engine/types';
   import { figureFor } from '../halftone';
@@ -20,7 +20,10 @@
     isTarget,
     canTarget,
     codesLeft = null,
-    onselect
+    onselect,
+    cast = null,
+    castHot = false,
+    oncast
   }: {
     p: ViewPlayer;
     view: PlayerView;
@@ -30,6 +33,11 @@
     canTarget: boolean;
     codesLeft?: number | null;
     onselect?: () => void;
+    /** A skill ball is lifted and this vault can take it. */
+    cast?: { glyph: string; name: string } | null;
+    /** The dragged ball is over this vault. */
+    castHot?: boolean;
+    oncast?: () => void;
   } = $props();
 
   let peek = $state(true);
@@ -82,6 +90,9 @@
         {#if p.streak > 0}<span class="chip streak" title="Guesses in a row with a digit in place">×{p.streak}</span>{/if}
         {#if p.smoke}<span class="chip fx" title={hint('smoke')}><span class="kj" lang="ja">{HEX_KANJI.smoke.glyph}</span> Smoke</span>{/if}
         {#if p.jam}<span class="chip fx" title={hint('jam')}><span class="kj" lang="ja">{HEX_KANJI.jam.glyph}</span> Jammed</span>{/if}
+        {#if !isMe && p.alive}
+          {#each p.skills as h}<span class="orb" lang="ja" title={`Holding ${hint(h)}`}>{[...HEX_KANJI[h].glyph][0]}</span>{/each}
+        {/if}
       </div>
     </div>
     {#if isTarget}<span class="pill tgt">Target</span>{/if}
@@ -129,6 +140,13 @@
       <li class="empty label">{isMe ? 'Nobody has tried your lock yet' : 'No guesses yet'}</li>
     {/each}
   </ol>
+
+  {#if cast}
+    <button class="cast" class:hot={castHot} data-cast={p.id} onclick={() => oncast?.()} transition:fade={{ duration: 140 }}>
+      <span class="cast-k" lang="ja">{cast.glyph}</span>
+      <span class="label b">Throw {cast.name} at {p.name}</span>
+    </button>
+  {/if}
 
   {#if !p.alive}
     <div class="stamp" aria-hidden="true"><span>{p.out === 'cracked' ? 'Cracked' : 'Bled out'}</span></div>
@@ -217,6 +235,19 @@
   .res.hidden .kj { font-weight: 800; font-size: 13px; }
   .chip .kj { font-weight: 800; letter-spacing: 0; text-transform: none; }
   .empty { padding: 18px 14px; opacity: 0.5; font-size: 11px; }
+
+  .orb { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: var(--paper); font-size: 11px; font-weight: 800; }
+  .target .orb { background: var(--paper); color: var(--blue); }
+
+  .cast {
+    position: absolute; inset: 6px; z-index: 3;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    border: var(--rule) dashed var(--blue); border-radius: 18px;
+    background: rgba(231, 228, 223, 0.88); color: var(--blue);
+    transition: background 0.2s, color 0.2s, transform 0.25s var(--spring);
+  }
+  .cast:hover, .cast.hot { background: var(--blue); color: var(--paper); border-style: solid; transform: scale(0.985); }
+  .cast-k { font-weight: 800; font-size: clamp(54px, 6vw, 96px); line-height: 1; }
 
   .out .head, .out .code, .out .log, .out .left { opacity: 0.45; filter: grayscale(0.4); }
   .stamp { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }

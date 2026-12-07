@@ -22,7 +22,8 @@ export function seeGuess(s: MatchState, g: GuessRec, viewer: string | null): Vie
 
 function seePlayer(s: MatchState, p: PlayerState, viewer: string | null): ViewPlayer {
   const reveal = viewer === p.id || s.phase === 'over' || p.out === 'cracked';
-  return { ...p, secret: reveal ? p.secret : null, hasSecret: !!p.secret };
+  // Views are snapshots: copy arrays the engine mutates in place.
+  return { ...p, skills: [...p.skills], secret: reveal ? p.secret : null, hasSecret: !!p.secret };
 }
 
 export function viewFor(s: MatchState, viewer: string | null, now: number): PlayerView {

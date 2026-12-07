@@ -14,7 +14,7 @@
   const hexes = [
     { at: '×3', name: 'Smoke', k: HEX_KANJI.smoke, what: 'Their next result is hidden from them.' },
     { at: '×4', name: 'Blindfold', k: HEX_KANJI.blind, what: 'One of their clues goes dark.' },
-    { at: '×5', name: 'Jam', k: HEX_KANJI.jam, what: 'They skip a turn. Then one more hex every second pick.' }
+    { at: '×5', name: 'Jam', k: HEX_KANJI.jam, what: 'They skip a turn.' }
   ];
 </script>
 
@@ -64,8 +64,8 @@
   <section class="s">
     <span class="no">04</span>
     <div>
-      <h2 class="headline">Streaks throw hexes</h2>
-      <p>A streak is guesses in a row with at least one digit in place. Your target pays for it:</p>
+      <h2 class="headline">Streaks earn skills</h2>
+      <p>A streak is guesses in a row with at least one digit in place. Each step of the ladder drops a skill ball into your skill column:</p>
       <ul class="hexes">
         {#each hexes as h (h.name)}
           <li>
@@ -77,7 +77,7 @@
           </li>
         {/each}
       </ul>
-      <p class="note">Each hex flashes its Japanese word when it lands, so you learn three words a match.</p>
+      <p class="note">On your turn, drag a ball onto any rival to throw it (or tap the ball, then the rival). Hold three at most. After a throw, wait two rounds before the next. Past ×5, every second pick earns another. Each skill flashes its Japanese word when it lands.</p>
     </div>
   </section>
 
